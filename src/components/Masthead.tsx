@@ -1,23 +1,26 @@
-import React, { useState, useMemo } from 'react';
-import type { AppView, HouseType, MPDirectoryEntry, SiteConfig } from '../types/parliament';
-import { ARCHIVE_HEADLINE_STATS } from '../data/questions';
+import React, { useMemo, useState } from 'react';
+import type { ArchiveHouse, ArchiveMeta, RawMpEntry } from '../types/archive';
+import type { AppView, SiteConfig } from '../types/parliament';
+import { formatArchiveDate } from '../utils/archiveClient';
 import { formatIndianNumber } from '../utils/searchEngine';
 
 interface MastheadProps {
   config: SiteConfig;
   activeView: AppView;
-  house: HouseType;
+  house: ArchiveHouse;
+  lsMeta: ArchiveMeta | null;
+  rsMeta: ArchiveMeta | null;
+  dirs: Record<ArchiveHouse, RawMpEntry[]>;
   searchQuery: string;
   fullText: boolean;
   customCountLs: number;
   customCountRs: number;
-  mps: MPDirectoryEntry[];
   onNavigateView: (view: AppView) => void;
-  onChangeHouse: (house: HouseType) => void;
+  onChangeHouse: (house: ArchiveHouse) => void;
   onChangeSearchQuery: (q: string) => void;
   onSubmitSearch: (q?: string) => void;
   onToggleFullText: (checked: boolean) => void;
-  onSelectMp: (mpName: string) => void;
+  onSelectMp: (house: ArchiveHouse, mpId: string) => void;
   onOpenCustomize: () => void;
 }
 
@@ -30,15 +33,26 @@ const SAMPLE_QUERIES = [
   'rural roads Bihar',
 ];
 
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMonthYear(yyyymmdd: number): string {
+  const s = String(yyyymmdd);
+  if (s.length < 6) return s;
+  const mon = MON[parseInt(s.slice(4, 6), 10) - 1] || '';
+  return `${mon} ${s.slice(0, 4)}`;
+}
+
 export const Masthead: React.FC<MastheadProps> = ({
   config,
   activeView,
   house,
+  lsMeta,
+  rsMeta,
+  dirs,
   searchQuery,
   fullText,
   customCountLs,
   customCountRs,
-  mps,
   onNavigateView,
   onChangeHouse,
   onChangeSearchQuery,
@@ -50,29 +64,70 @@ export const Masthead: React.FC<MastheadProps> = ({
   const [mpInput, setMpInput] = useState('');
   const [mpDropdownOpen, setMpDropdownOpen] = useState(false);
 
-  const lsTotal = ARCHIVE_HEADLINE_STATS.lok_sabha.totalLabel + customCountLs;
-  const rsTotal = ARCHIVE_HEADLINE_STATS.rajya_sabha.totalLabel + customCountRs;
+  const lsTotal = (lsMeta?.total ?? 174283) + customCountLs;
+  const rsTotal = (rsMeta?.total ?? 320921) + customCountRs;
 
-  const activeHouseStats =
-    house === 'lok_sabha'
-      ? `Lok Sabha · ${ARCHIVE_HEADLINE_STATS.lok_sabha.termsLabel} · ${ARCHIVE_HEADLINE_STATS.lok_sabha.coverageLabel}`
-      : `Rajya Sabha · ${ARCHIVE_HEADLINE_STATS.rajya_sabha.termsLabel} · ${ARCHIVE_HEADLINE_STATS.rajya_sabha.coverageLabel}`;
+  const activeMeta = house === 'ls' ? lsMeta : rsMeta;
+  const activeHouseStats = useMemo(() => {
+    if (!activeMeta || !activeMeta.ministries.length) {
+      return house === 'ls'
+        ? 'Lok Sabha · 16th to 18th · Jul 2014 to Aug 2026'
+        : 'Rajya Sabha · Jul 1995 to Aug 2026';
+    }
+    const first = Math.min(...activeMeta.ministries.map((m) => m.first));
+    const last = Math.max(...activeMeta.ministries.map((m) => m.last));
+    const range = `${formatMonthYear(first)} to ${formatMonthYear(last)}`;
+    return house === 'ls' ? `Lok Sabha · 16th to 18th · ${range}` : `Rajya Sabha · ${range}`;
+  }, [activeMeta, house]);
 
-  const mpMatches = useMemo(() => {
-    const q = mpInput.trim().toLowerCase();
-    if (!q) return [];
-    return mps
-      .filter(
-        (m) =>
-          m.house === house &&
-          (m.name.toLowerCase().includes(q) ||
-            m.constituency.toLowerCase().includes(q) ||
-            m.state.toLowerCase().includes(q) ||
-            m.party.toLowerCase().includes(q) ||
-            m.aliases?.some((a) => a.toLowerCase().includes(q)))
-      )
-      .slice(0, 8);
-  }, [mpInput, mps, house]);
+  const mpSearchResult = useMemo(() => {
+    const toks = mpInput.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!toks.length) return { items: [] as Array<{ d: RawMpEntry; house: ArchiveHouse }>, total: 0 };
+
+    const matches: Array<{ d: RawMpEntry; house: ArchiveHouse; score: number }> = [];
+    for (const h of ['ls', 'rs'] as ArchiveHouse[]) {
+      for (const d of dirs[h] || []) {
+        const hay = d.hay || d.n.toLowerCase();
+        if (!toks.every((t) => hay.includes(t))) continue;
+        const nm = d.n.toLowerCase();
+        const score =
+          (nm.startsWith(toks[0])
+            ? 0
+            : nm.split(/\s+/).some((w) => w.startsWith(toks[0]))
+            ? 1
+            : 2) + (h === house ? 0 : 0.5);
+        matches.push({ d, house: h, score });
+      }
+    }
+    matches.sort((a, b) => a.score - b.score || b.d.q - a.d.q);
+    return {
+      items: matches.slice(0, 10).map(({ d, house: h }) => ({ d, house: h })),
+      total: matches.length,
+    };
+  }, [mpInput, dirs, house]);
+
+  const formatMpSubtitle = (d: RawMpEntry, h: ArchiveHouse) => {
+    const bits: string[] = [];
+    if (d.p) bits.push(d.p);
+    if (h === 'ls') {
+      const lastTerm = d.t && d.t[d.t.length - 1];
+      bits.push(
+        lastTerm ? `${lastTerm[1]}${lastTerm[3] ? ', ' + lastTerm[3] : ''}` : 'constituency not listed'
+      );
+      if (d.lk && d.lk.length) {
+        bits.push(
+          d.lk.length > 1 ? `Lok Sabha ${d.lk[0]} to ${d.lk[d.lk.length - 1]}` : `Lok Sabha ${d.lk[0]}`
+        );
+      }
+    } else {
+      const f = String(d.f).slice(0, 4);
+      const l = String(d.l).slice(0, 4);
+      bits.push('Rajya Sabha');
+      bits.push(f === l ? f : `${f} to ${l}`);
+    }
+    bits.push(`${formatIndianNumber(d.q)} Qs`);
+    return bits.join(' · ');
+  };
 
   return (
     <header className="w-full">
@@ -182,10 +237,10 @@ export const Masthead: React.FC<MastheadProps> = ({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={house === 'lok_sabha'}
-                  onClick={() => onChangeHouse('lok_sabha')}
+                  aria-selected={house === 'ls'}
+                  onClick={() => onChangeHouse('ls')}
                   className={`py-2.5 px-4 text-center transition-colors cursor-pointer ${
-                    house === 'lok_sabha'
+                    house === 'ls'
                       ? 'bg-[#1D1D1B] text-[#F8F6F0]'
                       : 'bg-white text-[#1D1D1B] hover:bg-[#EFECE3]'
                   }`}
@@ -195,7 +250,7 @@ export const Masthead: React.FC<MastheadProps> = ({
                   </span>
                   <span
                     className={`block text-[12px] tabular-nums ${
-                      house === 'lok_sabha' ? 'text-[#D8D3C6]' : 'text-[#5C5B55]'
+                      house === 'ls' ? 'text-[#D8D3C6]' : 'text-[#5C5B55]'
                     }`}
                   >
                     {formatIndianNumber(lsTotal)} questions
@@ -204,10 +259,10 @@ export const Masthead: React.FC<MastheadProps> = ({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={house === 'rajya_sabha'}
-                  onClick={() => onChangeHouse('rajya_sabha')}
+                  aria-selected={house === 'rs'}
+                  onClick={() => onChangeHouse('rs')}
                   className={`py-2.5 px-4 text-center border-l border-[#1D1D1B] transition-colors cursor-pointer ${
-                    house === 'rajya_sabha'
+                    house === 'rs'
                       ? 'bg-[#1D1D1B] text-[#F8F6F0]'
                       : 'bg-white text-[#1D1D1B] hover:bg-[#EFECE3]'
                   }`}
@@ -217,7 +272,7 @@ export const Masthead: React.FC<MastheadProps> = ({
                   </span>
                   <span
                     className={`block text-[12px] tabular-nums ${
-                      house === 'rajya_sabha' ? 'text-[#D8D3C6]' : 'text-[#5C5B55]'
+                      house === 'rs' ? 'text-[#D8D3C6]' : 'text-[#5C5B55]'
                     }`}
                   >
                     {formatIndianNumber(rsTotal)} questions
@@ -339,7 +394,7 @@ export const Masthead: React.FC<MastheadProps> = ({
                 id="find-mp-input"
                 type="text"
                 role="combobox"
-                aria-expanded={mpDropdownOpen && mpMatches.length > 0}
+                aria-expanded={mpDropdownOpen && mpInput.trim().length > 0}
                 aria-controls="mp-combobox-list"
                 aria-autocomplete="list"
                 value={mpInput}
@@ -352,36 +407,51 @@ export const Masthead: React.FC<MastheadProps> = ({
                 placeholder="A name, constituency or state: Supriya Sule, Baramati, Kerala"
                 className="w-full bg-white border border-[#1D1D1B] px-3.5 py-2.5 text-[14px] text-[#1D1D1B] placeholder:text-[#78756C] focus:outline-none focus:ring-2 focus:ring-[#1D4B34]"
               />
-              {mpDropdownOpen && mpMatches.length > 0 && (
+              {mpDropdownOpen && mpInput.trim().length > 0 && (
                 <ul
                   id="mp-combobox-list"
                   role="listbox"
-                  className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#1D1D1B] shadow-md z-30 max-h-64 overflow-y-auto"
+                  className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#1D1D1B] shadow-md z-30 max-h-72 overflow-y-auto"
                 >
-                  {mpMatches.map((m) => (
-                    <li key={m.id} role="option" aria-selected={false}>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          onSelectMp(m.name);
-                          setMpInput(m.name);
-                          setMpDropdownOpen(false);
-                        }}
-                        className="w-full text-left px-3.5 py-2 text-[13.5px] hover:bg-[#EFECE3] flex items-center justify-between gap-3 border-b border-[#EFECE3] last:border-b-0 cursor-pointer"
-                      >
-                        <span>
-                          <strong className="font-semibold text-[#1D1D1B]">{m.name}</strong>{' '}
-                          <span className="text-[#5C5B55]">
-                            ({m.party} &middot; {m.constituency}, {m.state})
-                          </span>
-                        </span>
-                        <span className="font-mono-tabular text-xs text-[#5C5B55] shrink-0">
-                          {formatIndianNumber(m.totalQuestions)} Qs
-                        </span>
-                      </button>
+                  {mpSearchResult.items.length > 0 ? (
+                    <>
+                      {mpSearchResult.items.map(({ d, house: h }) => (
+                        <li key={`${h}-${d.id}`} role="option" aria-selected={false}>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              onSelectMp(h, d.id);
+                              setMpInput('');
+                              setMpDropdownOpen(false);
+                            }}
+                            className="w-full text-left px-3.5 py-2 text-[13.5px] hover:bg-[#EFECE3] flex flex-col gap-0.5 border-b border-[#EFECE3] cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2">
+                              <strong className="font-semibold text-[#1D1D1B]">{d.n}</strong>
+                              {h !== house && (
+                                <span className="text-[11px] bg-[#EFECE3] border border-[#C8C2B4] px-1.5 py-0.5 text-[#1D1D1B]">
+                                  {h === 'ls' ? 'Lok Sabha' : 'Rajya Sabha'}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[12px] text-[#5C5B55]">
+                              {formatMpSubtitle(d, h)} &middot; {formatArchiveDate(d.f)} to {formatArchiveDate(d.l)}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                      {mpSearchResult.total > 10 && (
+                        <li className="px-3.5 py-2 text-[12px] text-[#5C5B55] bg-[#FAF8F4]">
+                          {mpSearchResult.total - 10} more. Type more of the name to narrow it down.
+                        </li>
+                      )}
+                    </>
+                  ) : (
+                    <li className="px-3.5 py-2.5 text-[13px] text-[#5C5B55]">
+                      No member found. Only members who asked at least one question are listed. Try a surname or constituency.
                     </li>
-                  ))}
+                  )}
                 </ul>
               )}
             </div>
