@@ -24,8 +24,8 @@ const DEFAULT_CONFIG: SiteConfig = {
   siteTitle: 'Parliament Questions Repository',
   siteSubtitle:
     'Every question put to the government in the Lok Sabha and the Rajya Sabha, with the minister’s answer.',
-  maintainerName: 'Your Archive Team',
-  githubUrl: 'https://github.com/your-username/parliament-questions',
+  maintainerName: 'Kunal Kumar',
+  githubUrl: 'https://github.com/JT-GIT-hey/india-parliamentry-q-a',
   aboutSummary: '',
   enableRajyaSabha: true,
 };
