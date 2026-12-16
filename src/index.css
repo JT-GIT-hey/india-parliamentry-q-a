@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --paper-bg: #F8F6F0;
+    --paper-surface: #FFFFFF;
+    --paper-muted: #EFECE3;
+    --ink: #1D1D1B;
+    --ink-muted: #5C5B55;
+    --border-hairline: #D8D3C6;
+    --accent-forest: #1D4B34;
+    --accent-rust: #85351A;
+    --highlight-bg: #FDE68A;
+  }
+
+  html {
+    background-color: var(--paper-bg);
+    color: var(--ink);
+    font-family: 'Public Sans', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--paper-bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-serif-editorial {
+  font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+}
+
+.font-sans-ui {
+  font-family: 'Public Sans', system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+mark.search-hit {
+  background-color: #FDE68A;
+  color: #1D1D1B;
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
